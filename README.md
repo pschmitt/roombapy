@@ -1,6 +1,6 @@
 # roombapy
 
-[![CI](https://github.com/pschmitt/roombapy/actions/workflows/ci.yaml/badge.svg)](https://github.com/pschmitt/roombapy/actions/workflows/ci.yaml)
+[![CI](https://github.com/pschmitt/roombapy/actions/workflows/ci.yaml/badge.svg)](https://github.com/pschmitt/roombapy/actions/workflows/ci.yaml) [![circus](https://build.brkn.lol/badge/roombapy.svg)](https://build.brkn.lol/badge/roombapy)
 [![PyPI](https://img.shields.io/pypi/v/roombapy)](https://pypi.org/project/roombapy/)
 [![PyPI - Downloads](https://img.shields.io/pypi/dm/roombapy)](https://pypi.org/project/roombapy/)
 [![PyPI - License](https://img.shields.io/pypi/l/roombapy)](./LICENSE)

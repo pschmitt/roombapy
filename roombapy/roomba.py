@@ -91,6 +91,11 @@ RECONNECT_BACKOFF_JITTER = 0.25
 # How long disconnect() waits for in-flight callbacks before cancelling.
 CALLBACK_DRAIN_TIMEOUT = 5.0
 
+# What paho logs, as an error, when the socket under a session is gone.
+_LOST_SOCKET_MESSAGES = frozenset(
+    {"failed to receive on socket: %s", "timeout on socket: %s"}
+)
+
 # CONNACK codes meaning "your credentials are wrong": 4 and 5 in MQTT 3.1.1,
 # 134 and 135 in MQTT 5.
 AUTH_FAILURE_CODES = frozenset({4, 5, 134, 135})
@@ -497,6 +502,7 @@ class RoombaClient:
                         password=self.password,
                         tls_context=self._tls_context,
                         tls_insecure=True,
+                        logger=_MQTT_LOGGER,
                     )
                 ) as client:
                     self._client = client
@@ -1174,6 +1180,28 @@ class RoombaClient:
             # RoombaError, and arrives as an unhandled error instead.
             msg = f"Failed to send to Roomba at {self.address}: {err}"
             raise RoombaConnectionError(msg) from err
+
+
+def _lost_socket_to_debug(record: logging.LogRecord) -> bool:
+    """Log a lost socket at debug level instead of as paho's error.
+
+    A robot that moves to another access point can lose its connection and
+    be back seconds later. The supervisor handles that and logs its own
+    warning, so paho's error only made a recovered drop look like a fault.
+    The cause it names stays available at debug level; everything else
+    passes unchanged.
+    """
+    if record.msg not in _LOST_SOCKET_MESSAGES:
+        return True
+    logging.getLogger(__name__).debug(record.getMessage())
+    return False
+
+
+# paho and aiomqtt log here instead of to aiomqtt's own "mqtt" logger, which
+# every aiomqtt user in the process shares. Same level as that one.
+_MQTT_LOGGER = logging.getLogger("roombapy.mqtt")
+_MQTT_LOGGER.setLevel(logging.WARNING)
+_MQTT_LOGGER.addFilter(_lost_socket_to_debug)
 
 
 # Connect attempts a caller stopped waiting for, until each is closed.

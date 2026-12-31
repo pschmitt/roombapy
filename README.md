@@ -144,6 +144,69 @@ Do **not** gate any of this on `cap.pose`. Neither the firmware nor the
 vendor app ever compares that value, and lewis hard-codes it to 2;
 support is established by asking and handling silence.
 
+## Typed cleaning commands
+
+The command builders return the vendor dictionaries understood by
+`send_command()` and `ScheduleEntry.command`. They validate the
+room-only versus typed-area map fields so callers do not have to
+assemble `regions`, `pmap_id`, `pmapv_id` and `user_pmapv_id` by hand:
+
+```python
+from roombapy import (
+    CleaningPasses,
+    CleaningPreferences,
+    OperatingMode,
+    PadWetness,
+    RoomTarget,
+    ZoneTarget,
+    clean_areas_command,
+    clean_rooms_command,
+    start_command,
+)
+
+await robot.send_command(
+    start_command(
+        preferences=CleaningPreferences(
+            passes=CleaningPasses.DOUBLE,
+        )
+    )
+)
+
+await robot.send_command(
+    clean_rooms_command(
+        map_id="floor",
+        map_version_id="active-revision",
+        room_ids=["2", "1"],
+        ordered=True,
+    )
+)
+
+await robot.send_command(
+    clean_areas_command(
+        map_id="floor",
+        user_map_version_id="user-revision",
+        ordered=True,
+        targets=[
+            RoomTarget(
+                "3",
+                CleaningPreferences(
+                    operating_mode=OperatingMode.VACUUMING | OperatingMode.MOPPING,
+                    pad_wetness=PadWetness.MODERATE,
+                    scrub=True,
+                ),
+            ),
+            ZoneTarget("3"),
+        ],
+    )
+)
+```
+
+`clean_rooms_command()` emits the `clean` shape with `pmapv_id` and bare
+`region_id` entries. `clean_areas_command()` emits the `start` shape with
+typed `rid`/`zid` regions, optional per-area parameters, and
+`user_pmapv_id`. `start_command()` handles whole-home cleaning with no
+map fields.
+
 ## Upgrading from 1.x
 
 Version 2 is asynchronous throughout, and breaking.

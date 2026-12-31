@@ -5,8 +5,8 @@ series of tones plays; release, and the Wi-Fi LED flashes. Then call
 ``get_password``.
 
 Wire behaviour is unchanged from the blocking implementation: the same
-request magic, the same length-prefixed reply framing, the same handling of
-models that only serve the password from the cloud.
+request magic and the same length-prefixed reply framing. A non-zero reply
+status means the robot did not return a password.
 """
 
 from __future__ import annotations
@@ -20,11 +20,12 @@ import struct
 from roombapy.tls import generate_tls_context
 
 PASSWORD_REQUEST = bytes.fromhex("f005efcc3b2900")
-UNSUPPORTED_MAGIC = bytes.fromhex("f005efcc3b2903")
 DEFAULT_PORT = 8883
 DEFAULT_TIMEOUT = 10.0
 HEADER_LENGTH = 2
 INITIAL_RESPONSE_LENGTH = 35
+RESPONSE_STATUS_OFFSET = 6
+RESPONSE_PASSWORD_OFFSET = 7
 
 
 class RoombaPassword:
@@ -97,14 +98,17 @@ class RoombaPassword:
             response = await reader.read(1024)
             if not response:
                 break
-            if response == UNSUPPORTED_MAGIC:
-                # This model serves its password from the cloud only.
-                return b""
             raw_data += response
             if len(raw_data) >= HEADER_LENGTH:
                 response_length = struct.unpack("B", raw_data[1:2])[0]
         return raw_data
 
 
-def _decode_password(data: bytes) -> str:
-    return str(data[7:].decode().rstrip("\x00"))
+def _decode_password(data: bytes) -> str | None:
+    if (
+        len(data) <= RESPONSE_PASSWORD_OFFSET
+        or data[0] != 0xF0
+        or data[RESPONSE_STATUS_OFFSET] != 0
+    ):
+        return None
+    return str(data[RESPONSE_PASSWORD_OFFSET:].decode().rstrip("\x00"))

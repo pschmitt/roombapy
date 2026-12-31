@@ -9,7 +9,6 @@ import pytest
 from roombapy.discovery import ROOMBA_MESSAGE, UDP_PORT, RoombaDiscovery
 from roombapy.getpassword import (
     PASSWORD_REQUEST,
-    UNSUPPORTED_MAGIC,
     RoombaPassword,
 )
 from roombapy.roomba import RoombaConnectionError, RoombaError
@@ -97,14 +96,17 @@ async def _serve_password(payload: bytes) -> tuple[asyncio.Server, int]:
     return server, server.sockets[0].getsockname()[1]
 
 
+def _password_reply(status: int, secret: bytes = b"") -> bytes:
+    """Build an official 0xF0 password-exchange reply."""
+    body = bytes.fromhex("efcc3b29") + bytes([status]) + secret
+    return b"\xf0" + struct.pack("B", len(body)) + body
+
+
 @pytest.mark.asyncio
 async def test_password_is_decoded() -> None:
     """The length-prefixed reply is unwrapped into the password."""
     secret = b":1:1234567890:abcdefghijklmnop"
-    body = secret + b"\x00" * (35 - len(secret))
-    payload = b"\xf0" + struct.pack("B", len(body)) + b"\x00" * 5 + body
-
-    server, port = await _serve_password(payload)
+    server, port = await _serve_password(_password_reply(0, secret))
     try:
         password = RoombaPassword("127.0.0.1", port=port)
         result = await password.get_password(timeout=5.0)
@@ -116,9 +118,10 @@ async def test_password_is_decoded() -> None:
 
 
 @pytest.mark.asyncio
-async def test_cloud_only_model_returns_none() -> None:
-    """The unsupported-magic reply means no local password exists."""
-    server, port = await _serve_password(UNSUPPORTED_MAGIC)
+@pytest.mark.parametrize("status", [1, 2, 3])
+async def test_password_exchange_error_returns_none(status: int) -> None:
+    """All non-zero exchange statuses yield no password."""
+    server, port = await _serve_password(_password_reply(status))
     try:
         password = RoombaPassword("127.0.0.1", port=port)
         result = await password.get_password(timeout=5.0)

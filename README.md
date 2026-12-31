@@ -126,7 +126,9 @@ Three things worth knowing before building on it:
 - **`watch_position()` raises `RrtpUnsupportedError`** after repeated
   silence. Older generations do not implement the request, and an empty
   stream would look like a finished mission instead of an unsupported
-  robot.
+  robot. A robot that never answered is remembered for the connection;
+  pass `retry_unsupported=True` on a later stream to probe again. A
+  robot that answered before is not marked unsupported by a later stall.
 
 The default poll interval is 1 Hz. 2 Hz was verified — 100 of 100
 requests answered on a moving robot — but that was a stress test, and a

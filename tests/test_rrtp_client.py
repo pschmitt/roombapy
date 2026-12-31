@@ -156,6 +156,7 @@ class TestGivingUpOnASilentRobot:
         monkey_grace(0.01)
         with pytest.raises(rrtp.RrtpUnsupportedError):
             await client._run_position_poller(timeout=0.05)
+        assert client._position_unsupported
 
     @pytest.mark.asyncio
     async def test_one_miss_does_not(self) -> None:
@@ -498,7 +499,8 @@ class TestAskingTwiceCostsNothing:
 
     Without this, a dashboard opening and closing a map view spends
     three requests and a grace period every time, against a robot
-    already known to be silent.
+    already known to be silent. A caller that wants a fresh probe on a
+    new mission can ask for one with `retry_unsupported=True`.
     """
 
     @pytest.mark.asyncio
@@ -509,6 +511,29 @@ class TestAskingTwiceCostsNothing:
 
         with pytest.raises(rrtp.RrtpUnsupportedError, match="earlier"):
             await anext(client.watch_position())
+
+    @pytest.mark.asyncio
+    async def test_retry_unsupported_probes_again(self) -> None:
+        """A caller can ask for a new probe without touching private state."""
+        client = _client()
+        client._position_unsupported = True
+        sent: list[str] = []
+
+        async def _answer(_topic: str, payload: str) -> None:
+            sent.append(payload)
+            req_id = json.loads(payload)["reqId"]
+            client._handle_message("data", REPLY % req_id.encode())
+
+        client._publish = _answer  # type: ignore[method-assign]
+        monkey_grace(0.01)
+
+        stream = client.watch_position(retry_unsupported=True)
+        pose = await asyncio.wait_for(anext(stream), timeout=2.0)
+        await stream.aclose()
+
+        assert pose.x == pytest.approx(0.31)
+        assert len(sent) == 1
+        assert not client._position_unsupported
 
     def test_disconnect_forgets_it(self) -> None:
         """The verdict does not outlive its connection.
@@ -523,6 +548,43 @@ class TestAskingTwiceCostsNothing:
         client._position_unsupported = False  # what disconnect does
 
         assert not client._position_unsupported
+
+
+class TestAnAnsweredRobotIsNotUnsupported:
+    """Silence after an answer is a stall, not a missing capability."""
+
+    @pytest.mark.asyncio
+    async def test_a_stall_does_not_latch_unsupported(self) -> None:
+        """The next stream probes again instead of refusing at once."""
+        client = _client()
+
+        async def _answer(_topic: str, payload: str) -> None:
+            req_id = json.loads(payload)["reqId"]
+            client._handle_message("data", REPLY % req_id.encode())
+
+        client._publish = _answer  # type: ignore[method-assign]
+        first = await client.get_position(timeout=0.5)
+        assert first is not None
+
+        async def _silent(_topic: str, _payload: str) -> None:
+            return
+
+        client._publish = _silent  # type: ignore[method-assign]
+        monkey_grace(0.01)
+        with pytest.raises(
+            rrtp.RrtpUnsupportedError, match="stopped answering"
+        ):
+            async for _pose in client.watch_position(
+                interval=0.5, timeout=0.02
+            ):
+                pass  # pragma: no cover - never reached
+        assert not client._position_unsupported
+
+        client._publish = _answer  # type: ignore[method-assign]
+        stream = client.watch_position(interval=0.5, timeout=0.5)
+        pose = await asyncio.wait_for(anext(stream), timeout=2.0)
+        await stream.aclose()
+        assert pose.x == pytest.approx(0.31)
 
 
 class TestSwitchingToTheShadowMidStream:

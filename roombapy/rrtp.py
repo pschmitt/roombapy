@@ -63,23 +63,29 @@ class RobotPosition:
     """Where the robot is, however that was obtained.
 
     NAMED APART FROM `types.Pose` ON PURPOSE. That one is the raw shadow
-    shape -- a TypedDict of integer millimetres and degrees, exactly as
+    shape -- a TypedDict of integer centimetres and degrees, exactly as
     the 900-series sends it. This is the interpreted form: floats,
     metres and radians, and a `source` saying which path produced it.
     Two names because they are two things, and collapsing them would
     hide a unit change behind a shared type.
 
-    ALWAYS metres and radians, origin at the dock, x-axis along the
-    direction the robot faces when docked.
+    ALWAYS metres and radians. The frame depends on `source` and is
+    exposed as `frame`:
 
-    A 900-series publishes `pose` into its shadow as integer millimetres
-    and degrees; lewis and later answer in metres and radians on
-    request. Same frame, different units -- and if every caller converts
-    for itself, every caller writes the same conversion and one of them
-    gets a sign wrong.
+    - ``shadow``: the robot's own frame, origin at the dock. The
+      shadow's `pose.point` axes and heading are kept as reported;
+      maps swap the axes and mirror the heading for display.
+    - ``request``: the cloud map frame named by `pmap_id` and
+      `pmapv_id`. A map can be turned in the app, so these coordinates
+      are not in the robot's dock frame and the map's origin is not
+      necessarily the dock.
 
-    `source` says where it came from. Not for the geometry, which is
-    identical, but because the COST differs: listening to a shadow is
+    The 900-series shadow reports `pose` in centimetres and degrees;
+    newer robots answer in metres and radians on request. Converting
+    units here rather than in each consumer is the point: one formula
+    instead of five, and one place to get the factor right.
+
+    `source` also says what the pose COSTS: listening to a shadow is
     free, while every requested pose costs a round trip. A consumer
     choosing a poll interval needs to know whether it is paying for one.
 
@@ -99,6 +105,15 @@ class RobotPosition:
     #: elsewhere, and inventing a value here would be worse than None.
     pmap_id: str | None = None
     pmapv_id: str | None = None
+
+    @property
+    def frame(self) -> Literal["pose", "cloud_map"]:
+        """The coordinate frame of `x`, `y` and `theta`.
+
+        ``pose`` is the robot's own dock-oriented frame from the shadow;
+        ``cloud_map`` is the saved map frame from a position request.
+        """
+        return "pose" if self.source == "shadow" else "cloud_map"
 
 
 def build_request(req_id: str) -> dict[str, str]:
@@ -257,25 +272,22 @@ def pose_from_shadow(pose: dict[str, Any]) -> RobotPosition | None:
     """Convert a 900-series shadow `pose` into a RobotPosition.
 
     The shadow reports `{"theta": 153, "point": {"x": -16, "y": 243}}`
-    -- integer millimetres and degrees. Same origin and same axis as the
-    requested form, so only the units differ.
-
-    Converting here rather than in each consumer is the whole point: it
-    is one formula, and five callers would write it five times.
+    as integer centimetres and degrees. The point and heading keep the
+    robot's own frame; only the units change, to metres and radians.
     """
     point = pose.get("point")
     if not isinstance(point, dict):
         return None
     try:
-        x_mm = float(point["x"])
-        y_mm = float(point["y"])
+        x_cm = float(point["x"])
+        y_cm = float(point["y"])
         theta_deg = float(pose["theta"])
     except (KeyError, TypeError, ValueError):
         return None
 
     return RobotPosition(
-        x=x_mm / 1000.0,
-        y=y_mm / 1000.0,
+        x=x_cm / 100.0,
+        y=y_cm / 100.0,
         theta=math.radians(theta_deg),
         timestamp=0,  # the shadow carries no timestamp for the pose
         source="shadow",

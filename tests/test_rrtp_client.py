@@ -272,7 +272,8 @@ class TestOneStreamForBothGenerations:
 
         pose = queue.get_nowait()
         assert pose.source == "shadow"
-        assert pose.x == pytest.approx(-0.016)
+        assert pose.x == pytest.approx(-0.16)
+        assert pose.frame == "pose"
 
     @pytest.mark.asyncio
     async def test_nothing_is_fed_when_nobody_listens(self) -> None:

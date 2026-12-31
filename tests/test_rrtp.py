@@ -274,17 +274,18 @@ class TestParsingRealReplies:
         assert rrtp.parse_response(reply) is None
 
 
-class TestBothGenerationsAgree:
-    """Both generations produce the same Pose.
+class TestShadowPose:
+    """The shadow reports centimetres and degrees in the robot's frame.
 
-    A 900-series shadow pose and a requested one describe the same
-    frame in different units. Converting in the library rather than in
-    each consumer is the point: five callers would write the same
-    formula five times, and one would get a sign wrong.
+    A 980 checkpoint was measured against the floor it had covered: the
+    raw values spanned about 0.7 by 0.75 units while the robot had
+    covered roughly half of a 106 m2 home. Reading them as centimetres
+    gives 7.0 by 7.5 m, or about 49.5% of that floor. Converting in the
+    library keeps every consumer from repeating the factor.
     """
 
-    def test_shadow_converts_to_the_same_units(self) -> None:
-        """Millimetres and degrees become metres and radians."""
+    def test_shadow_converts_centimetres_and_degrees(self) -> None:
+        """Centimetres and degrees become metres and radians."""
         pose = rrtp.pose_from_shadow(
             {"theta": 153, "point": {"x": -16, "y": 243}}
         )
@@ -292,15 +293,18 @@ class TestBothGenerationsAgree:
         assert pose is not None
         # Negative on purpose -- a flipped sign in a unit conversion
         # survives a test built only from positive numbers.
-        assert pose.x == pytest.approx(-0.016)
-        assert pose.y == pytest.approx(0.243)
+        assert pose.x == pytest.approx(-0.16)
+        assert pose.y == pytest.approx(2.43)
         assert pose.theta == pytest.approx(math.radians(153))
+        assert pose.frame == "pose"
 
-    def test_source_still_tells_them_apart(self) -> None:
-        """Unifying the units must not hide the cost difference.
+    def test_source_and_frame_still_tell_them_apart(self) -> None:
+        """The two paths differ in both cost and coordinate frame.
 
-        listening to a shadow is free, every requested pose is a round
-        trip.
+        A shadow pose is in the robot's own dock-oriented frame. A
+        requested pose is in the cloud map's frame named by pmap_id and
+        pmapv_id; field reports place its path a quarter turn or more
+        from the dock frame when the app has turned the map.
         """
         shadow = rrtp.pose_from_shadow({"theta": 0, "point": {"x": 0, "y": 0}})
         requested = rrtp.parse_response(DOCKED)
@@ -309,6 +313,8 @@ class TestBothGenerationsAgree:
         assert requested is not None
         assert shadow.source == "shadow"
         assert requested.source == "request"
+        assert shadow.frame == "pose"
+        assert requested.frame == "cloud_map"
 
     def test_a_malformed_shadow_pose_is_none(self) -> None:
         """A pose without a point is not a pose."""

@@ -198,11 +198,16 @@ class RoombaClient:
         self._shadow_publishes_pose = False
         #: Interval the shared poller currently runs at.
         self._position_interval = float("inf")
-        #: Set once this robot has failed to answer position requests.
-        #: Cleared on disconnect, because a firmware update that adds
-        #: the capability brings a reconnect with it -- a permanent
-        #: "cannot" would outlive the reason for it.
+        #: Set once this robot has failed to answer position requests
+        #: without ever answering one. Cleared on disconnect, because a
+        #: firmware update that adds the capability brings a reconnect
+        #: with it -- a permanent "cannot" would outlive the reason for
+        #: it.
         self._position_unsupported = False
+        #: Set once this connection has received an answer to a request,
+        #: including a no-fix answer. Silence after that is a stall, not
+        #: proof that the robot does not implement requests.
+        self._position_answered = False
         self._closed_event = asyncio.Event()
 
     # ------------------------------------------------------------------
@@ -331,14 +336,15 @@ class RoombaClient:
     def _forget_position_capabilities(self) -> None:
         """Drop what this connection learned about the robot.
 
-        Both flags describe the robot as seen over one session: whether
-        it publishes a pose, and whether it answered requests. A
-        firmware update that changes either brings a reconnect with it,
-        so neither verdict should outlive the connection that produced
-        it.
+        All flags describe the robot as seen over one session: whether
+        it publishes a pose, whether it answered requests, and whether
+        it failed to answer any. A firmware update that changes any of
+        these brings a reconnect with it, so no verdict should outlive
+        the connection that produced it.
         """
         self._rrtp.cancel_all()
         self._position_unsupported = False
+        self._position_answered = False
         self._shadow_publishes_pose = False
 
     def _feed_position_watchers(self, pose: rrtp.RobotPosition) -> None:
@@ -657,7 +663,12 @@ class RoombaClient:
         # briefly, until the next shadow update, which is long enough to
         # be read as robot state.
         if topic == rrtp.RESPONSE_TOPIC:
-            self._rrtp.resolve(decoded)
+            if self._rrtp.resolve(decoded):
+                # A matched reply is an answer, even when it carries no
+                # fix (`type: "unknown"`). The robot implements requests;
+                # an earlier silence verdict no longer applies.
+                self._position_answered = True
+                self._position_unsupported = False
             return
 
         # A SHADOW POSE FEEDS THE SAME STREAM. A 900-series publishes
@@ -912,6 +923,7 @@ class RoombaClient:
         interval: float = _DEFAULT_POSITION_INTERVAL,
         timeout: float = 5.0,  # noqa: ASYNC109
         maxsize: int = 10,
+        retry_unsupported: bool = False,
     ) -> AsyncIterator[rrtp.RobotPosition]:
         """Yield the robot's position for as long as anyone is listening.
 
@@ -939,6 +951,14 @@ class RoombaClient:
 
         Raises RrtpUnsupportedError after repeated silence, so a
         consumer finds out rather than watching an empty map.
+
+        A robot that has never answered is remembered as unsupported
+        for this connection, so repeated streams do not spend three
+        requests and a grace period each time. Pass
+        ``retry_unsupported=True`` when the caller wants to probe again,
+        for example on a new mission or after a known answerer stalled.
+        A robot that has answered once is never marked unsupported by
+        later silence; that ends only the stream that saw it.
         """
         if interval < _MIN_POSITION_INTERVAL:
             msg = (
@@ -947,6 +967,8 @@ class RoombaClient:
             )
             raise ValueError(msg)
 
+        if retry_unsupported:
+            self._position_unsupported = False
         if self._position_unsupported:
             # ASKED AND ANSWERED. Without this, a dashboard opening and
             # closing a map view would spend three requests and a grace
@@ -1140,14 +1162,22 @@ class RoombaClient:
                 # Without this the stream would poll a generation that
                 # cannot answer every half second until the mission ends.
                 if misses >= _UNSUPPORTED_AFTER:
-                    self._position_unsupported = True
+                    answered_before = self._position_answered
+                    if not answered_before:
+                        self._position_unsupported = True
                     for queue in self._position_watchers:
                         _drop_oldest_if_full(queue)
-                    msg = (
-                        f"{self.address} did not answer "
-                        f"{_UNSUPPORTED_AFTER} position requests; this "
-                        f"robot does not implement rrtp position"
-                    )
+                    if answered_before:
+                        msg = (
+                            f"{self.address} stopped answering position "
+                            f"requests after earlier answers"
+                        )
+                    else:
+                        msg = (
+                            f"{self.address} did not answer "
+                            f"{_UNSUPPORTED_AFTER} position requests; this "
+                            f"robot does not implement rrtp position"
+                        )
                     raise rrtp.RrtpUnsupportedError(msg) from None
                 continue
             else:

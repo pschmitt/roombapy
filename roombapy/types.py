@@ -48,14 +48,14 @@ class CleanMissionStatus(TypedDict, total=False):
 
 
 class PosePoint(TypedDict, total=False):
-    """Cartesian position in the robot's own frame, in millimetres."""
+    """Cartesian position in the robot's own frame, in centimetres."""
 
     x: int
     y: int
 
 
 class Pose(TypedDict, total=False):
-    """The ``pose`` object: position and heading."""
+    """The ``pose`` object: position and heading in centimetres and degrees."""
 
     theta: int
     point: PosePoint

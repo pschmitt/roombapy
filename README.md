@@ -100,15 +100,17 @@ async for pose in client.watch_position():
     print(pose.x, pose.y)
 ```
 
-**One stream, both generations.** `watch_position()` polls where it has
-to and reads the shadow where it can: a 900-series publishes its
+**One stream, two position sources.** `watch_position()` polls where it
+has to and reads the shadow where it can: a 900-series publishes its
 position, so it is never asked for one. `RobotPosition` is always
-**metres and radians**, origin at the dock, x-axis along the direction
-the robot faces when docked — a consumer does not need to know which
-generation it has.
+**metres and radians**, but the frame differs: `pose.frame` is `"pose"`
+for the robot's own dock-oriented shadow frame and `"cloud_map"` for a
+requested position in the saved map frame named by `pmap_id` and
+`pmapv_id`.
 
-`pose.source` says anyway, because the cost differs: listening to a
-shadow is free, while every requested pose is a round trip.
+`pose.source` says which path produced it, because the cost differs:
+listening to a shadow is free, while every requested pose is a round
+trip.
 
 This is a different thing from `watch()`, which yields raw shadow
 messages — everything the robot reports, unparsed. `watch_position()`

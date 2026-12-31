@@ -24,6 +24,11 @@ import aiomqtt
 import orjson
 
 from roombapy import rrtp
+from roombapy.schedules import (
+    RobotSchedule,
+    ScheduleEntry,
+    ScheduleFormatError,
+)
 from roombapy.state import RoombaMessage, RoombaStateMachine
 from roombapy.tls import generate_tls_context
 
@@ -40,6 +45,7 @@ __all__ = [
     "RoombaConnectionError",
     "RoombaError",
     "RoombaMessage",
+    "RoombaScheduleError",
     "RoombaScopeError",
     "TransportOptions",
 ]
@@ -145,6 +151,10 @@ class RoombaScopeError(RoombaError, ValueError):
     """A room-scoped command would have run over the whole house."""
 
 
+class RoombaScheduleError(RoombaError):
+    """A schedule operation could not be completed on the robot."""
+
+
 class RoombaClient:
     """Async client for a local Roomba MQTT connection."""
 
@@ -204,6 +214,10 @@ class RoombaClient:
         #: "cannot" would outlive the reason for it.
         self._position_unsupported = False
         self._closed_event = asyncio.Event()
+        #: Serializes read-modify-write schedule operations on this client.
+        self._schedule_lock = asyncio.Lock()
+        #: Events set whenever a state message has been merged.
+        self._state_waiters: set[asyncio.Event] = set()
 
     # ------------------------------------------------------------------
     # state
@@ -682,6 +696,8 @@ class RoombaClient:
                 self._feed_position_watchers(pose)
 
         self._state.apply(decoded)
+        for waiter in self._state_waiters:
+            waiter.set()
 
         # Periodically re-derive everything from the accumulated state, as the
         # threaded client does. Deltas only carry what changed, so some
@@ -855,6 +871,137 @@ class RoombaClient:
             {"state": {k: self._coerce(v) for k, v in preferences.items()}}
         ).decode("utf-8")
         await self._publish("delta", payload)
+
+    @property
+    def schedule(self) -> RobotSchedule | None:
+        """The robot's reported cleaning schedule in typed form.
+
+        Returns ``None`` when the robot has reported neither schedule
+        field nor a known schedule capability.
+        """
+        return RobotSchedule.from_reported(self.reported)
+
+    async def set_schedule(
+        self,
+        schedule: RobotSchedule,
+        *,
+        timeout: float = 10.0,  # noqa: ASYNC109
+    ) -> RobotSchedule:
+        """Write a complete schedule and wait for the robot to report it.
+
+        The write is serialized with other schedule edits on this client.
+        Raises ``RoombaScheduleError`` when the robot does not confirm the
+        write before ``timeout`` seconds.
+        """
+        async with self._schedule_lock:
+            return await self._write_schedule(schedule, timeout=timeout)
+
+    async def create_schedule_entry(
+        self,
+        entry: ScheduleEntry,
+        *,
+        replace: bool = False,
+        timeout: float = 10.0,  # noqa: ASYNC109
+    ) -> RobotSchedule:
+        """Create one schedule entry and wait for the robot's report."""
+        async with self._schedule_lock:
+            schedule = self._require_schedule()
+            updated = schedule.create_entry(entry, replace=replace)
+            return await self._write_schedule(updated, timeout=timeout)
+
+    async def update_schedule_entry(
+        self,
+        index: int,
+        entry: ScheduleEntry,
+        *,
+        timeout: float = 10.0,  # noqa: ASYNC109
+    ) -> RobotSchedule:
+        """Update one schedule entry and wait for the robot's report."""
+        async with self._schedule_lock:
+            schedule = self._require_schedule()
+            updated = schedule.update_entry(index, entry)
+            return await self._write_schedule(updated, timeout=timeout)
+
+    async def delete_schedule_entry(
+        self,
+        index: int,
+        *,
+        timeout: float = 10.0,  # noqa: ASYNC109
+    ) -> RobotSchedule:
+        """Delete one schedule entry and wait for the robot's report."""
+        async with self._schedule_lock:
+            schedule = self._require_schedule()
+            updated = schedule.delete_entry(index)
+            return await self._write_schedule(updated, timeout=timeout)
+
+    async def set_schedule_entry_enabled(
+        self,
+        index: int,
+        *,
+        enabled: bool,
+        timeout: float = 10.0,  # noqa: ASYNC109
+    ) -> RobotSchedule:
+        """Enable or disable one schedule entry and wait for the report."""
+        async with self._schedule_lock:
+            schedule = self._require_schedule()
+            updated = schedule.set_entry_enabled(index, enabled=enabled)
+            return await self._write_schedule(updated, timeout=timeout)
+
+    def _require_schedule(self) -> RobotSchedule:
+        schedule = self.schedule
+        if schedule is None:
+            msg = f"Robot at {self.address} does not report a schedule"
+            raise RoombaScheduleError(msg)
+        return schedule
+
+    async def _write_schedule(
+        self,
+        schedule: RobotSchedule,
+        *,
+        timeout: float,  # noqa: ASYNC109
+    ) -> RobotSchedule:
+        current = self.schedule
+        if current is not None and current.format is not schedule.format:
+            msg = (
+                f"Robot at {self.address} reports {current.key}, "
+                f"not {schedule.key}"
+            )
+            raise ScheduleFormatError(msg)
+        key = schedule.key
+        payload = orjson.dumps(
+            {"state": {key: schedule.to_wire_value()}}
+        ).decode("utf-8")
+        waiter = asyncio.Event()
+        self._state_waiters.add(waiter)
+        try:
+            await self._publish("delta", payload)
+            loop = asyncio.get_running_loop()
+            deadline = loop.time() + timeout
+            while True:
+                reported = self.schedule
+                if reported is not None and reported == schedule:
+                    return reported
+                remaining = deadline - loop.time()
+                if remaining <= 0:
+                    msg = (
+                        f"Robot at {self.address} did not confirm the "
+                        f"{key} write within {timeout:g}s"
+                    )
+                    raise RoombaScheduleError(msg)
+                waiter.clear()
+                reported = self.schedule
+                if reported is not None and reported == schedule:
+                    return reported
+                try:
+                    await asyncio.wait_for(waiter.wait(), remaining)
+                except TimeoutError as err:
+                    msg = (
+                        f"Robot at {self.address} did not confirm the "
+                        f"{key} write within {timeout:g}s"
+                    )
+                    raise RoombaScheduleError(msg) from err
+        finally:
+            self._state_waiters.discard(waiter)
 
     async def get_position(
         self,

@@ -30,6 +30,7 @@ from roombapy.tls import generate_tls_context
 if TYPE_CHECKING:
     import ssl
 
+    from roombapy.commands import CommandPayload
     from roombapy.const import ErrorCode, ErrorMessage, State
     from roombapy.types import ReportedState
 
@@ -759,21 +760,40 @@ class RoombaClient:
     # ------------------------------------------------------------------
 
     async def send_command(
-        self, command: str, params: dict[str, Any] | None = None
+        self,
+        command: str | CommandPayload,
+        params: dict[str, Any] | None = None,
     ) -> None:
         """Send a command to the Roomba.
 
-        Raises ``RoombaScopeError`` if ``params`` carries a ``regions`` key
+        ``command`` may be a command name with optional ``params`` or a
+        complete payload from :mod:`roombapy.commands`. The envelope adds
+        ``time`` and ``initiator`` when they are not already present.
+
+        Raises ``RoombaScopeError`` if the payload carries a ``regions`` key
         that is null or empty. Such a payload does not mean "no rooms" to the
         robot, it means "every room" — see ``REGION_SCOPED_COMMANDS``.
         """
-        _check_region_scope(command, params)
+        if isinstance(command, str):
+            command_name = command
+            fields: dict[str, Any] = dict(params or {})
+        else:
+            if params is not None:
+                msg = "params cannot be combined with a command payload"
+                raise TypeError(msg)
+            command_name = command["command"]
+            fields = {
+                key: value
+                for key, value in command.items()
+                if key != "command"
+            }
+        _check_region_scope(command_name, fields)
         roomba_command: dict[str, Any] = {
-            "command": command,
+            "command": command_name,
             "time": int(datetime.timestamp(datetime.now())),
             "initiator": "localApp",
         }
-        roomba_command.update(params or {})
+        roomba_command.update(fields)
         payload = orjson.dumps(
             roomba_command, option=orjson.OPT_NON_STR_KEYS
         ).decode("utf-8")

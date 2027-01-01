@@ -1,5 +1,8 @@
 """Parity with the threaded client: topic exclusion and periodic re-derive."""
 
+import json
+from typing import Any
+
 import pytest
 from roombapy.roomba import RoombaClient, TransportOptions
 
@@ -33,6 +36,24 @@ def test_exclude_is_off_by_default() -> None:
     client = _client()
     client._handle_message("wifistat", PAYLOAD)
     assert client.master_state["state"]["reported"]["batPct"] == 42
+
+
+def test_a_message_keeps_what_it_said() -> None:
+    """A later message changes the state, not the message before it.
+
+    Messages reach a slow consumer after newer ones have been merged.
+    """
+    client = _client()
+    received: list[dict[str, Any]] = []
+    client.register_on_message_callback(received.append)
+
+    for full in (False, True):
+        payload = {"state": {"reported": {"bin": {"full": full}}}}
+        client._handle_message("cmd", json.dumps(payload).encode())
+
+    bins = [m["state"]["reported"]["bin"]["full"] for m in received]
+    assert bins == [False, True]
+    assert client.master_state["state"]["reported"]["bin"]["full"] is True
 
 
 def test_periodic_rederive_advances_the_state_machine() -> None:

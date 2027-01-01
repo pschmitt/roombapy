@@ -7,6 +7,7 @@ unchanged; only the class they hang off is new.
 
 from __future__ import annotations
 
+import copy
 import logging
 from collections.abc import Mapping
 from typing import Any
@@ -54,7 +55,9 @@ class RoombaStateMachine:
         nested to an arbitrary depth, updating keys. The ``merge_dct`` is
         merged into ``dct``.
 
-        TODO: Do not mutate arguments!
+        ``dct`` takes copies. ``merge_dct`` also goes to callbacks and
+        watchers, and a shared object would change in their hands with
+        the next merge.
         """
         for k in merge_dct:
             if (
@@ -64,7 +67,7 @@ class RoombaStateMachine:
             ):
                 self.dict_merge(dct[k], merge_dct[k])
             else:
-                dct[k] = merge_dct[k]
+                dct[k] = copy.deepcopy(merge_dct[k])
 
     def decode_topics(
         self, state: RoombaMessage, prefix: str | None = None

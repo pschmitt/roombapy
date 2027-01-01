@@ -413,7 +413,7 @@ class ReportedState(TypedDict, total=False):
     localtimeoffset: int
     #: Unix seconds.
     utctime: int
-    #: `'c0:e4:34:93:ec:3a'`.
+    #: `'aa:bb:cc:dd:ee:ff'`.
     mac: str
     #: 9-series. Dropped from a single write by the firmware; see the
     #: note on paired preferences in ``set_preferences``.

@@ -1016,7 +1016,7 @@ class RoombaClient:
 
     def _restart_poller(
         self,
-        stale: asyncio.Task[None],
+        stale: asyncio.Task[None] | None,
         timeout: float,
     ) -> None:
         """Start a replacement poller, unless another watcher already did.
@@ -1072,21 +1072,26 @@ class RoombaClient:
             # consumer finds out, and swallowing it here would
             # defeat the whole point.
             poller = self._position_poller
-            if poller is None or poller.done():
-                if poller is None or not self._poller_ended_recoverably(
-                    poller
-                ):
+            if poller is not None and poller.done():
+                if not self._poller_ended_recoverably(poller):
                     return
-                if self._shadow_publishes_pose:
-                    yield await queue.get()
-                    continue
-                self._restart_poller(poller, timeout)
+                poller = None
+            # NO POLLER IS NORMAL for a robot that publishes its pose:
+            # the first one cancels the poller, and the shadow feeds the
+            # queue from then on.
+            if poller is None and not self._shadow_publishes_pose:
+                self._restart_poller(self._position_poller, timeout)
                 continue
             getter = asyncio.ensure_future(queue.get())
+            # DISCONNECT ENDS THE STREAM. Without a poller nothing else
+            # would wake a consumer whose robot has gone.
+            closed = asyncio.ensure_future(self._closed_event.wait())
+            waiting: set[asyncio.Future[Any]] = {getter, closed}
+            if poller is not None:
+                waiting.add(poller)
             try:
-                done, _pending = await asyncio.wait(
-                    {getter, poller},
-                    return_when=asyncio.FIRST_COMPLETED,
+                await asyncio.wait(
+                    waiting, return_when=asyncio.FIRST_COMPLETED
                 )
             except BaseException:
                 # THE GETTER OUTLIVES A CANCELLED CONSUMER OTHERWISE.
@@ -1094,18 +1099,17 @@ class RoombaClient:
                 # on, so a consumer cancelled mid-await leaves a
                 # queue.get() pending on the event loop forever.
                 getter.cancel()
+                closed.cancel()
                 raise
-            if getter in done:
+            closed.cancel()
+            if getter.done():
                 yield getter.result()
                 continue
             getter.cancel()
-            # SAME DECISION AS ABOVE. This branch used to return
-            # unconditionally, so a reconnect ended the stream here even
-            # after the other path learned not to.
-            if not self._poller_ended_recoverably(poller):
+            if self._closed_event.is_set():
                 return
-            if not self._shadow_publishes_pose:
-                self._restart_poller(poller, timeout)
+            # Only the poller is left. The top of the loop decides what
+            # its end means.
 
     async def _run_position_poller(
         self,

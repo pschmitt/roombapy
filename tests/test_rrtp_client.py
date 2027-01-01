@@ -750,3 +750,47 @@ class TestClosingAStreamLeavesNothingRunning:
 
         assert poller.done()
         assert client._position_poller is None
+
+
+def _pose(x: int) -> bytes:
+    return (
+        b'{"state":{"reported":{"pose":'
+        b'{"theta":153,"point":{"x":%d,"y":243}}}}}' % x
+    )
+
+
+class TestARobotThatPublishesItsPose:
+    """A 900-series sends poses unasked, and the stream lives on them."""
+
+    @pytest.mark.asyncio
+    async def test_the_stream_goes_on_after_the_first_pose(self) -> None:
+        """The first pose ends the poller, not the stream."""
+        client = _client()
+        monkey_grace(30.0)  # the poses arrive while the poller listens
+        stream = client.watch_position()
+
+        seen = []
+        async with asyncio.timeout(2):
+            for x in (1, 2, 3):
+                waiting = asyncio.ensure_future(anext(stream))
+                await asyncio.sleep(0.01)
+                client._handle_message("cmd", _pose(x))
+                seen.append(await waiting)
+
+        assert [pose.source for pose in seen] == ["shadow"] * 3
+        await stream.aclose()
+
+    @pytest.mark.asyncio
+    async def test_disconnect_ends_the_stream(self) -> None:
+        """A consumer waiting for the next pose is told there is none."""
+        client = _client()
+        monkey_grace(0.0)
+        client._handle_message("cmd", _pose(1))
+        stream = client.watch_position()
+        waiting = asyncio.ensure_future(anext(stream, None))
+        await asyncio.sleep(0.05)
+
+        await client.disconnect()
+
+        async with asyncio.timeout(2):
+            assert await waiting is None

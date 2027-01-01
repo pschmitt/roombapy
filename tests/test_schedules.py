@@ -187,16 +187,16 @@ def test_daily_create_disable_delete_and_enable_preserve_other_days() -> None:
     assert created.entries[0].local_time == time(10, 30)
     assert created.entries[1:] == schedule.entries[1:]
 
-    disabled = created.set_entry_enabled(1, enabled=False)
+    disabled = created.set_entry_enabled(created.entries[1], enabled=False)
     assert disabled.entries[1].enabled is False
     assert disabled.entries[1].command_name == DailyCycle.NONE.value
     assert disabled.entries[1].local_time == time(0, 0)
 
-    deleted = disabled.delete_entry(2)
+    deleted = disabled.delete_entry(disabled.entries[2])
     assert deleted.entries[2].enabled is False
     assert deleted.entries[2].local_time == time(11, 10)
 
-    enabled = deleted.set_entry_enabled(0, enabled=False)
+    enabled = deleted.set_entry_enabled(deleted.entries[0], enabled=False)
     assert enabled.entries[0].enabled is False
     assert enabled.entries[0].local_time == time(10, 30)
     assert enabled.to_wire_value()["cycle"] == [
@@ -241,13 +241,13 @@ def test_daily_update_rejects_moving_a_slot_and_keeps_its_cycle() -> None:
     assert schedule is not None
     tuesday = schedule.entries[2]
     moved = replace(tuesday, local_time=time(11, 45))
-    updated = schedule.update_entry(2, moved)
+    updated = schedule.update_entry(tuesday, moved)
     assert updated.entries[2].local_time == time(11, 45)
     assert updated.entries[2].command_name == DailyCycle.QUICK.value
     assert updated.entries[2].enabled is True
     with pytest.raises(ScheduleFormatError, match="another weekday"):
         schedule.update_entry(
-            2, replace(tuesday, days=frozenset({Day.WEDNESDAY}))
+            tuesday, replace(tuesday, days=frozenset({Day.WEDNESDAY}))
         )
 
 
@@ -277,7 +277,7 @@ def test_multiple_create_update_delete_and_enable_preserve_other_rows() -> (
     }
 
     updated_entry = replace(created.entries[1], local_time=time(18, 30))
-    updated = created.update_entry(1, updated_entry)
+    updated = created.update_entry(created.entries[1], updated_entry)
     updated_wire = updated.to_wire_value()
     assert updated_wire[0] == MULTIPLE[0]
     assert updated_wire[1]["opaque"] == 7
@@ -286,12 +286,12 @@ def test_multiple_create_update_delete_and_enable_preserve_other_rows() -> (
     assert updated_wire[1]["start"]["hour"] == 18
     assert updated_wire[1]["start"]["min"] == 30
 
-    disabled = updated.set_entry_enabled(0, enabled=False)
+    disabled = updated.set_entry_enabled(updated.entries[0], enabled=False)
     assert disabled.to_wire_value()[0]["enabled"] is False
     assert disabled.to_wire_value()[0]["rowExtra"] == [1, 2, 3]
     assert disabled.to_wire_value()[2] == wire[2]
 
-    deleted = disabled.delete_entry(1)
+    deleted = disabled.delete_entry(disabled.entries[1])
     assert len(deleted.entries) == 2
     assert deleted.to_wire_value()[0] == {
         **MULTIPLE[0],
@@ -307,7 +307,7 @@ def test_multiple_update_keeps_cmdstr_encoding_and_escapes_apostrophes() -> (
     schedule = RobotSchedule.from_reported({"cleanSchedule2": MULTIPLE})
     assert schedule is not None
     updated = schedule.update_entry(
-        1,
+        schedule.entries[1],
         replace(
             schedule.entries[1],
             command={"favorite_id": "kitchen", "pmap_id": "Mom's"},
@@ -338,6 +338,28 @@ def test_multiple_create_can_replace_days_across_existing_rows() -> None:
     assert replaced.to_wire_value()[0]["rowExtra"] == [1, 2, 3]
 
 
+def test_edit_rejects_stale_or_ambiguous_entry() -> None:
+    """Edits match a previously read entry instead of trusting an index."""
+    schedule = RobotSchedule.from_reported({"cleanSchedule2": MULTIPLE})
+    assert schedule is not None
+    first = schedule.entries[0]
+    remaining = schedule.delete_entry(first)
+    assert len(remaining.entries) == 1
+    with pytest.raises(ScheduleFormatError, match="changed or is ambiguous"):
+        remaining.delete_entry(first)
+    with pytest.raises(ScheduleFormatError, match="changed or is ambiguous"):
+        remaining.update_entry(first, replace(first, local_time=time(9, 0)))
+    with pytest.raises(ScheduleFormatError, match="changed or is ambiguous"):
+        remaining.set_entry_enabled(first, enabled=False)
+
+    duplicate = RobotSchedule.from_reported(
+        {"cleanSchedule2": [MULTIPLE[0], MULTIPLE[0]]}
+    )
+    assert duplicate is not None
+    with pytest.raises(ScheduleFormatError, match="changed or is ambiguous"):
+        duplicate.delete_entry(duplicate.entries[0])
+
+
 def test_multiple_schedule_enforces_firmware_limit() -> None:
     """Firmware rejects an array of 22 entries, so refuse the 22nd."""
     rows = [MULTIPLE[0]] * MAX_SCHEDULE_ENTRIES
@@ -349,6 +371,30 @@ def test_multiple_schedule_enforces_firmware_limit() -> None:
                 days=frozenset({Day.FRIDAY}),
                 local_time=time(8, 0),
             )
+        )
+
+
+def test_multiple_replace_at_limit_checks_capacity_after_removal() -> None:
+    """A replacement that frees a row fits even when the list starts full."""
+    rows = [MULTIPLE[0]] + [MULTIPLE[1]] * (MAX_SCHEDULE_ENTRIES - 1)
+    schedule = RobotSchedule.from_reported({"cleanSchedule2": rows})
+    assert schedule is not None
+    replacement = ScheduleEntry(
+        days=frozenset({Day.MONDAY, Day.SATURDAY}),
+        local_time=time(8, 0),
+    )
+    replaced = schedule.create_entry(replacement, replace=True)
+    assert len(replaced.entries) == MAX_SCHEDULE_ENTRIES
+    assert replaced.entries[0].days == frozenset({Day.WEDNESDAY})
+    assert replaced.entries[-1].days == frozenset({Day.MONDAY, Day.SATURDAY})
+
+    with pytest.raises(ScheduleFormatError, match="21"):
+        schedule.create_entry(
+            ScheduleEntry(
+                days=frozenset({Day.MONDAY}),
+                local_time=time(8, 0),
+            ),
+            replace=True,
         )
 
 
@@ -406,17 +452,33 @@ async def test_client_update_and_delete_use_reported_entries() -> None:
     assert schedule is not None
 
     updated = await client.update_schedule_entry(
-        1, replace(schedule.entries[1], local_time=time(18, 30))
+        schedule.entries[1],
+        replace(schedule.entries[1], local_time=time(18, 30)),
     )
     assert updated.entries[1].local_time == time(18, 30)
     assert len(client.published) == 1
 
-    deleted = await client.delete_schedule_entry(0)
+    deleted = await client.delete_schedule_entry(updated.entries[0])
     assert len(deleted.entries) == 1
     assert deleted.entries[0].days == frozenset({Day.WEDNESDAY})
     sent = json.loads(client.published[1][1])["state"]["cleanSchedule2"]
     assert len(sent) == 1
     assert sent[0]["opaque"] == 7
+
+
+@pytest.mark.asyncio
+async def test_client_refuses_stale_entry_after_external_edit() -> None:
+    """A row removed by the app cannot redirect a pending edit to another."""
+    client = _ScheduleClient()
+    _set_reported(client, {"cleanSchedule2": MULTIPLE})
+    schedule = client.schedule
+    assert schedule is not None
+    removed = schedule.entries[0]
+    _set_reported(client, {"cleanSchedule2": [MULTIPLE[1]]})
+
+    with pytest.raises(ScheduleFormatError, match="changed or is ambiguous"):
+        await client.delete_schedule_entry(removed)
+    assert client.published == []
 
 
 @pytest.mark.asyncio
@@ -447,7 +509,11 @@ async def test_client_daily_enable_preserves_disabled_time_in_payload() -> (
     client = _ScheduleClient()
     _set_reported(client, {"cleanSchedule": DAILY})
 
-    result = await client.set_schedule_entry_enabled(0, enabled=True)
+    schedule = client.schedule
+    assert schedule is not None
+    result = await client.set_schedule_entry_enabled(
+        schedule.entries[0], enabled=True
+    )
 
     assert result.entries[0].command_name == DailyCycle.START.value
     assert result.entries[0].local_time == time(8, 15)

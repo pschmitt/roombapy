@@ -108,7 +108,10 @@ if schedule is not None:
 `RobotSchedule` also offers `create_entry`, `update_entry`,
 `delete_entry` and `set_entry_enabled`; every edit returns a new
 schedule and leaves unrelated entries, disabled daily times, unknown
-row fields and the original `cmd`/`cmdStr` encoding intact.
+row fields and the original `cmd`/`cmdStr` encoding intact. Updates,
+deletes and enable toggles take the previously read entry rather than
+an index; if it no longer matches exactly one entry in the current
+report, the edit is refused.
 `RoombaClient` exposes the same operations against fresh reported state
 as `create_schedule_entry`, `update_schedule_entry`,
 `delete_schedule_entry` and `set_schedule_entry_enabled`. Writes are

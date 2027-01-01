@@ -318,9 +318,6 @@ class RobotSchedule:
                 )
             return dataclass_replace(self, entries=tuple(entries))
 
-        if len(self.entries) >= MAX_SCHEDULE_ENTRIES:
-            msg = f"Multiple schedules allow at most {MAX_SCHEDULE_ENTRIES}"
-            raise ScheduleFormatError(msg)
         entries = list(self.entries)
         if replace:
             trimmed: list[ScheduleEntry] = []
@@ -331,46 +328,54 @@ class RobotSchedule:
                 elif remaining:
                     trimmed.append(dataclass_replace(current, days=remaining))
             entries = trimmed
+        if len(entries) >= MAX_SCHEDULE_ENTRIES:
+            msg = f"Multiple schedules allow at most {MAX_SCHEDULE_ENTRIES}"
+            raise ScheduleFormatError(msg)
         entries.append(entry.as_new())
         return dataclass_replace(self, entries=tuple(entries))
 
-    def update_entry(self, index: int, entry: ScheduleEntry) -> Self:
-        """Replace one entry while keeping every other entry unchanged."""
-        current = self._entry_at(index)
+    def update_entry(
+        self, entry: ScheduleEntry, updated: ScheduleEntry
+    ) -> Self:
+        """Replace one entry while keeping every other entry unchanged.
+
+        ``entry`` must match exactly one entry in the current report so a
+        concurrent edit cannot redirect the change to another row.
+        """
+        index, current = self._entry_for(entry)
         if self.format is ScheduleFormat.DAILY:
-            if entry.days != current.days:
+            if updated.days != current.days:
                 msg = "Daily schedule entries cannot move to another weekday"
                 raise ScheduleFormatError(msg)
-            if not entry.repeats_weekly:
+            if not updated.repeats_weekly:
                 msg = "Daily schedules repeat weekly"
                 raise ScheduleFormatError(msg)
-            if entry.local_time != current.local_time:
-                _validate_daily_time(entry.local_time)
-            if entry.enabled and entry.command_name not in _START_CYCLES:
-                msg = f"Unknown daily cycle {entry.command_name!r}"
+            if updated.local_time != current.local_time:
+                _validate_daily_time(updated.local_time)
+            if updated.enabled and updated.command_name not in _START_CYCLES:
+                msg = f"Unknown daily cycle {updated.command_name!r}"
                 raise ScheduleFormatError(msg)
             cycle = (
-                entry.command_name if entry.enabled else DailyCycle.NONE.value
+                updated.command_name
+                if updated.enabled
+                else DailyCycle.NONE.value
             )
             entries = list(self.entries)
             entries[index] = dataclass_replace(
                 current,
-                local_time=entry.local_time,
-                enabled=entry.enabled,
+                local_time=updated.local_time,
+                enabled=updated.enabled,
                 command={"command": cycle},
             )
             return dataclass_replace(self, entries=tuple(entries))
 
-        if not entry.days:
-            msg = "A schedule entry needs at least one day"
-            raise ScheduleFormatError(msg)
         entries = list(self.entries)
-        entries[index] = current.preserve_metadata(entry)
+        entries[index] = current.preserve_metadata(updated)
         return dataclass_replace(self, entries=tuple(entries))
 
-    def delete_entry(self, index: int) -> Self:
+    def delete_entry(self, entry: ScheduleEntry) -> Self:
         """Disable a daily slot or remove a multiple-entry row."""
-        current = self._entry_at(index)
+        index, current = self._entry_for(entry)
         if self.format is ScheduleFormat.DAILY:
             entries = list(self.entries)
             entries[index] = dataclass_replace(
@@ -383,9 +388,11 @@ class RobotSchedule:
         del entries[index]
         return dataclass_replace(self, entries=tuple(entries))
 
-    def set_entry_enabled(self, index: int, *, enabled: bool) -> Self:
+    def set_entry_enabled(
+        self, entry: ScheduleEntry, *, enabled: bool
+    ) -> Self:
         """Enable or disable one entry without changing its time."""
-        current = self._entry_at(index)
+        index, current = self._entry_for(entry)
         if not isinstance(enabled, bool):
             msg = "enabled must be a boolean"
             raise ScheduleFormatError(msg)
@@ -408,11 +415,16 @@ class RobotSchedule:
         entries[index] = dataclass_replace(current, enabled=enabled)
         return dataclass_replace(self, entries=tuple(entries))
 
-    def _entry_at(self, index: int) -> ScheduleEntry:
-        if type(index) is not int or not 0 <= index < len(self.entries):
-            msg = "Schedule entry index out of range"
-            raise IndexError(msg)
-        return self.entries[index]
+    def _entry_for(self, entry: ScheduleEntry) -> tuple[int, ScheduleEntry]:
+        matches = [
+            (index, current)
+            for index, current in enumerate(self.entries)
+            if current == entry
+        ]
+        if len(matches) != 1:
+            msg = "Schedule entry changed or is ambiguous"
+            raise ScheduleFormatError(msg)
+        return matches[0]
 
 
 def _require_list(value: Any, name: str) -> list[Any]:

@@ -911,41 +911,50 @@ class RoombaClient:
 
     async def update_schedule_entry(
         self,
-        index: int,
+        entry: ScheduleEntry,
+        updated: ScheduleEntry,
+        *,
+        timeout: float = 10.0,  # noqa: ASYNC109
+    ) -> RobotSchedule:
+        """Update one schedule entry and wait for the robot's report.
+
+        The entry must still match exactly one entry in the fresh report.
+        """
+        async with self._schedule_lock:
+            schedule = self._require_schedule()
+            next_schedule = schedule.update_entry(entry, updated)
+            return await self._write_schedule(next_schedule, timeout=timeout)
+
+    async def delete_schedule_entry(
+        self,
         entry: ScheduleEntry,
         *,
         timeout: float = 10.0,  # noqa: ASYNC109
     ) -> RobotSchedule:
-        """Update one schedule entry and wait for the robot's report."""
-        async with self._schedule_lock:
-            schedule = self._require_schedule()
-            updated = schedule.update_entry(index, entry)
-            return await self._write_schedule(updated, timeout=timeout)
+        """Delete one schedule entry and wait for the robot's report.
 
-    async def delete_schedule_entry(
-        self,
-        index: int,
-        *,
-        timeout: float = 10.0,  # noqa: ASYNC109
-    ) -> RobotSchedule:
-        """Delete one schedule entry and wait for the robot's report."""
+        The entry must still match exactly one entry in the fresh report.
+        """
         async with self._schedule_lock:
             schedule = self._require_schedule()
-            updated = schedule.delete_entry(index)
-            return await self._write_schedule(updated, timeout=timeout)
+            next_schedule = schedule.delete_entry(entry)
+            return await self._write_schedule(next_schedule, timeout=timeout)
 
     async def set_schedule_entry_enabled(
         self,
-        index: int,
+        entry: ScheduleEntry,
         *,
         enabled: bool,
         timeout: float = 10.0,  # noqa: ASYNC109
     ) -> RobotSchedule:
-        """Enable or disable one schedule entry and wait for the report."""
+        """Enable or disable one schedule entry and wait for the report.
+
+        The entry must still match exactly one entry in the fresh report.
+        """
         async with self._schedule_lock:
             schedule = self._require_schedule()
-            updated = schedule.set_entry_enabled(index, enabled=enabled)
-            return await self._write_schedule(updated, timeout=timeout)
+            next_schedule = schedule.set_entry_enabled(entry, enabled=enabled)
+            return await self._write_schedule(next_schedule, timeout=timeout)
 
     def _require_schedule(self) -> RobotSchedule:
         schedule = self.schedule

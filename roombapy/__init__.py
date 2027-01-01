@@ -21,11 +21,20 @@ from roombapy.roomba import (
     RoombaConnectionError,
     RoombaError,
     RoombaMessage,
+    RoombaScheduleError,
     RoombaScopeError,
     TransportOptions,
 )
 from roombapy.roomba_info import RoombaInfo
 from roombapy.rrtp import RobotPosition, RrtpUnsupportedError
+from roombapy.schedules import (
+    MAX_SCHEDULE_ENTRIES,
+    DailyCycle,
+    RobotSchedule,
+    ScheduleEntry,
+    ScheduleFormat,
+    ScheduleFormatError,
+)
 from roombapy.state import RoombaStateMachine
 from roombapy.tls import generate_tls_context
 from roombapy.types import (
@@ -54,6 +63,7 @@ from roombapy.vendor_errors import (
 )
 
 __all__ = [
+    "MAX_SCHEDULE_ENTRIES",
     "MQTT_ERROR_MESSAGES",
     "ROOMBA_ERROR_MESSAGES",
     "ROOMBA_STATES",
@@ -64,6 +74,7 @@ __all__ = [
     "Capabilities",
     "ChargeStats",
     "CleanMissionStatus",
+    "DailyCycle",
     "DockState",
     "ErrorCode",
     "ErrorMessage",
@@ -76,6 +87,7 @@ __all__ = [
     "ReportedState",
     "ResetInfo",
     "RobotPosition",
+    "RobotSchedule",
     "RoombaAuthError",
     "RoombaClient",
     "RoombaConnectionError",
@@ -84,10 +96,14 @@ __all__ = [
     "RoombaInfo",
     "RoombaMessage",
     "RoombaPassword",
+    "RoombaScheduleError",
     "RoombaScopeError",
     "RoombaStateMachine",
     "RrtpUnsupportedError",
     "RunStats",
+    "ScheduleEntry",
+    "ScheduleFormat",
+    "ScheduleFormatError",
     "SignalState",
     "State",
     "SystemStats",

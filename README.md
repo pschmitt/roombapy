@@ -82,6 +82,44 @@ has been received. Coverage is also deliberately partial beyond that: a key
 that is not declared is simply not typed, which is the right outcome for
 firmware-specific fields.
 
+## Cleaning schedules
+
+Classic robots report one of two schedule shapes: `cleanSchedule` has
+one slot per weekday (Sunday first on the wire), while `cleanSchedule2`
+holds up to 21 entries with a `start.day` list. `client.schedule` returns
+a typed `RobotSchedule` for whichever the robot reports:
+
+```python
+from calendar import Day
+from datetime import time
+from roombapy import ScheduleEntry
+
+schedule = robot.schedule
+if schedule is not None:
+    updated = schedule.create_entry(
+        ScheduleEntry(
+            days=frozenset({Day.MONDAY}),
+            local_time=time(8, 0),
+        )
+    )
+    saved = await robot.set_schedule(updated)
+```
+
+`RobotSchedule` also offers `create_entry`, `update_entry`,
+`delete_entry` and `set_entry_enabled`; every edit returns a new
+schedule and leaves unrelated entries, disabled daily times, unknown
+row fields and the original `cmd`/`cmdStr` encoding intact. Updates,
+deletes and enable toggles take the previously read entry rather than
+an index; if it no longer matches exactly one entry in the current
+report, the edit is refused.
+`RoombaClient` exposes the same operations against fresh reported state
+as `create_schedule_entry`, `update_schedule_entry`,
+`delete_schedule_entry` and `set_schedule_entry_enabled`. Writes are
+serialized per client, send the complete schedule field in one `delta`
+message and wait for the robot to report the schedule back before
+returning. If it does not confirm within `timeout`, the call raises
+`RoombaScheduleError`; publication alone is not treated as success.
+
 ## Live position (newer robots)
 
 900-series robots publish their position into the shadow. Newer ones do

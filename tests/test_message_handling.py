@@ -58,3 +58,28 @@ def test_periodic_rederive_advances_the_state_machine() -> None:
 def test_derived_properties_exist(name: str) -> None:
     """Derived values the threaded client exposes are reachable here too."""
     assert hasattr(_client(), name)
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        b'{"state":{"reported":{"cleanMissionStatus":null}}}',
+        b'{"state":{"reported":null}}',
+        b'{"state":null}',
+        b'{"state":[1]}',
+    ],
+)
+def test_a_value_that_is_no_object_does_not_stop_the_state(
+    payload: bytes,
+) -> None:
+    """A shadow says null for what was removed, and the next one counts.
+
+    The null stays in `master_state`, so without this every later message
+    failed too, and each failure cost the connection.
+    """
+    client = _client()
+
+    client._handle_message("cmd", payload)
+    client._handle_message("cmd", PAYLOAD)
+
+    assert client.master_state["state"]["reported"]["batPct"] == 42

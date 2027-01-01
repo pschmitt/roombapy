@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Mapping
-from typing import Any
+from typing import Any, cast
 
 from roombapy.const import (
     ROOMBA_ERROR_MESSAGES,
@@ -131,6 +131,20 @@ class RoombaStateMachine:
         if prefix is None:
             self.update_state_machine()
 
+    @staticmethod
+    def nested(message: RoombaMessage, *keys: str) -> RoombaMessage:
+        """Return the object under ``keys``, empty when there is none.
+
+        A shadow says ``null`` for a value that was removed, so a key that is
+        there does not mean that an object is.
+        """
+        found: Any = message
+        for key in keys:
+            found = found.get(key)
+            if not isinstance(found, dict):
+                return {}
+        return cast("RoombaMessage", found)
+
     def update_state_machine(self, new_state: State = None) -> None:
         """Roomba progresses through states (phases).
 
@@ -150,19 +164,16 @@ class RoombaStateMachine:
         """
         current_mission = self.current_state
 
-        try:
-            if (
-                self.master_state["state"]["reported"]["cleanMissionStatus"][
-                    "mssnM"
-                ]
-                == "none"
-                and self.cleanMissionStatus_phase == "charge"
-                and self.current_state
-                in (ROOMBA_STATES["pause"], ROOMBA_STATES["recharge"])
-            ):
-                self.current_state = ROOMBA_STATES["cancelled"]
-        except KeyError:
-            pass
+        mission = self.nested(
+            self.master_state, "state", "reported", "cleanMissionStatus"
+        )
+        if (
+            mission.get("mssnM") == "none"
+            and self.cleanMissionStatus_phase == "charge"
+            and self.current_state
+            in (ROOMBA_STATES["pause"], ROOMBA_STATES["recharge"])
+        ):
+            self.current_state = ROOMBA_STATES["cancelled"]
 
         if (
             self.current_state == ROOMBA_STATES["charge"]

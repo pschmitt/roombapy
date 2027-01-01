@@ -668,8 +668,7 @@ class RoombaClient:
         # whether or not anyone is listening yet, or a stream opened
         # later starts a poller for a robot that has been publishing
         # all along.
-        reported = (decoded.get("state") or {}).get("reported") or {}
-        raw_pose = reported.get("pose")
+        raw_pose = self._state.nested(decoded, "state", "reported").get("pose")
         if isinstance(raw_pose, dict):
             pose = rrtp.pose_from_shadow(raw_pose)
             if pose is not None:
